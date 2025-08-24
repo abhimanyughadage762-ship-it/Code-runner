@@ -1,0 +1,207 @@
+<!DOCTYPE html><html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mobile Code Runner – JS & Python (Pyodide)</title>
+<style>
+  :root{
+    --bg:#0b1020;--panel:#12182a;--card:#161e34;--ink:#e7ecf7;--muted:#9fb0cf;--acc:#4cc9f0;--acc2:#a78bfa;--ok:#22c55e;--err:#ef4444
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:linear-gradient(180deg,var(--bg),#0a0f1f);color:var(--ink);font-family:system-ui,-apple-system,Segoe UI,Roboto}
+  header{position:sticky;top:0;z-index:10;backdrop-filter:blur(8px);background:rgba(10,14,28,.7);border-bottom:1px solid #223052;padding:10px 14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  header h1{font-size:16px;margin:0}
+  header .badge{font-size:12px;color:var(--muted);border:1px solid #243354;border-radius:999px;padding:2px 8px}
+  .container{padding:12px;display:grid;grid-template-columns:1fr;gap:12px;max-width:900px;margin:0 auto}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center} select,button,input,textarea{background:#0f162b;border:1px solid #263455;border-radius:12px;color:var(--ink);padding:10px 12px;font:inherit;outline:none} button{cursor:pointer} button.primary{background:linear-gradient(90deg,var(--acc),var(--acc2));border-color:transparent;color:#041024} button.ghost{background:transparent} button.danger{background:#2a1116;border-color:#4e1d27;color:#ffd7dc} .card{background:var(--card);border:1px solid #233354;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.25)} .pad{padding:12px} .editor{min-height:220px;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, "Cascadia Mono", "Segoe UI Mono", Consolas, "Liberation Mono", monospace;line-height:1.4;tab-size:2} .split{display:grid;grid-template-columns:1fr;gap:12px} .out{white-space:pre-wrap;background:#0c1326;border-radius:12px;border:1px solid #223052;padding:12px;min-height:140px} .muted{color:var(--muted);font-size:12px} .pill{font-size:12px;border:1px solid #2b3c61;border-radius:999px;padding:4px 8px;color:var(--muted)} .status-ok{color:var(--ok)} .status-err{color:var(--err)} .hide{display:none} @media(min-width:900px){.split{grid-template-columns:1fr 1fr}} </style>
+
+</head>
+<body>
+  <header>
+    <h1>Mobile Code Runner</h1>
+    <span class="badge">Runs JavaScript (native) + Python (Pyodide). Extensible to server compilers.</span>
+  </header>  <main class="container">
+    <section class="card pad">
+      <div class="row">
+        <label class="pill">Language</label>
+        <select id="lang">
+          <option value="javascript">JavaScript</option>
+          <option value="python">Python (Pyodide)</option>
+          <option value="server" disabled>More (C/Java/CPP via API) — see settings</option>
+        </select>
+        <button id="run" class="primary">Run ▶</button>
+        <button id="save" class="ghost">Save Snippet</button>
+        <button id="load" class="ghost">Load Snippet</button>
+        <button id="clear" class="danger">Clear</button>
+      </div>
+      <textarea id="code" class="editor" spellcheck="false" placeholder="// Choose a language and write code here\nconsole.log('Hello from JS on mobile!')\n"></textarea>
+      <div class="row" style="margin-top:8px">
+        <input id="stdin" placeholder="Optional: stdin / input() data" style="flex:1"/>
+        <span class="muted">Input is piped to Python's <code>input()</code>.</span>
+      </div>
+    </section><section class="card pad split">
+  <div>
+    <div class="row">
+      <div class="pill">Output</div>
+      <span id="status" class="muted"></span>
+    </div>
+    <div id="output" class="out"></div>
+  </div>
+  <div>
+    <div class="row">
+      <div class="pill">Console</div>
+      <span class="muted">Logs & errors</span>
+    </div>
+    <div id="console" class="out"></div>
+  </div>
+</section>
+
+<section class="card pad">
+  <details>
+    <summary>⚙️ Settings & Extensibility (enable C/CPP/Java via API)</summary>
+    <p class="muted">This page is 100% client‑side. It can run JS natively and Python via <b>Pyodide</b> (WebAssembly). To support more languages (C/CPP/Java, etc.), plug a cloud compiler API (e.g., Judge0 or Piston) in the stub below.</p>
+    <pre class="out" style="min-height:unset">// In code, find runOnServer(code, language). Fill with your API call.\n// Example (pseudo):\n// const res = await fetch(API_URL, { method:'POST', body: JSON.stringify({lang:'cpp', code}) });\n// const json = await res.json(); return json.stdout + json.stderr;</pre>
+  </details>
+</section>
+
+<section class="card pad">
+  <details open>
+    <summary>📘 Examples</summary>
+    <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
+      <button class="ghost" data-eg="js-hello">JS: Hello</button>
+      <button class="ghost" data-eg="js-sum">JS: Sum 1..N</button>
+      <button class="ghost" data-eg="py-hello">Py: Hello</button>
+      <button class="ghost" data-eg="py-fibo">Py: Fibonacci</button>
+    </div>
+  </details>
+</section>
+
+<footer class="muted pad" style="text-align:center">Works offline for JS & Python. On mobile, long outputs may be truncated for performance.</footer>
+
+  </main>  <!-- Sandboxed iframe for JS to avoid polluting parent scope -->  <iframe id="sandbox" class="hide" sandbox="allow-scripts"></iframe>  <script>
+    const $ = sel => document.querySelector(sel);
+    const codeEl = $('#code');
+    const outEl = $('#output');
+    const logEl = $('#console');
+    const statusEl = $('#status');
+    const stdinEl = $('#stdin');
+    const langEl = $('#lang');
+
+    // ----- Load Pyodide lazily -----
+    let pyodidePromise = null;
+    async function ensurePyodide(){
+      if(!pyodidePromise){
+        status('Loading Pyodide...');
+        const s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/pyodide/v0.24.1/full/pyodide.js';
+        document.head.appendChild(s);
+        pyodidePromise = new Promise((resolve,reject)=>{
+          s.onload = async ()=>{
+            try{
+              const py = await loadPyodide({indexURL:'https://cdn.jsdelivr.net/pyodide/v0.24.1/full/'});
+              // patch input() to read from textbox
+              await py.runPythonAsync(`
+import sys\nfrom js import document\n_buffer=''\n
+def input(prompt=''):\n  global _buffer\n  el = document.getElementById('stdin')\n  data = el.value or ''\n  if _buffer:\n    data = _buffer\n    _buffer=''\n  else:\n    el.value=''\n  return data\n              `);
+              resolve(py);
+            }catch(e){reject(e)}
+          };
+          s.onerror = reject;
+        });
+      }
+      return pyodidePromise;
+    }
+
+    // ----- Snippets (localStorage) -----
+    const KEY = 'mobile-runner';
+    function saveSnippet(){
+      const data = { lang: langEl.value, code: codeEl.value };
+      localStorage.setItem(KEY, JSON.stringify(data));
+      toast('Saved locally');
+    }
+    function loadSnippet(){
+      const data = JSON.parse(localStorage.getItem(KEY)||'null');
+      if(data){ langEl.value = data.lang; codeEl.value = data.code; toast('Loaded'); }
+      else toast('Nothing saved yet');
+    }
+
+    // ----- Status & console -----
+    function status(msg, ok){ statusEl.textContent = msg; statusEl.className = ok? 'muted status-ok' : 'muted'; }
+    function append(el, text){ el.textContent += text; el.scrollTop = el.scrollHeight; }
+    function clearIO(){ outEl.textContent=''; logEl.textContent=''; }
+    function toast(msg){ status(msg,true); setTimeout(()=>status(''),1500); }
+
+    // ----- JS runner using sandboxed iframe -----
+    function runJS(code){
+      return new Promise((resolve)=>{
+        const iframe = document.getElementById('sandbox');
+        iframe.srcdoc = `<script>\nconst logs=[];\nconst origLog=console.log;\nconsole.log=(...a)=>{logs.push(a.join(' '));origLog(...a)};\nconst origErr=console.error;\nconsole.error=(...a)=>{logs.push('[ERR] '+a.join(' '));origErr(...a)};\ntry{\n${code}\n}catch(e){console.error(e.toString())}\nparent.postMessage({type:'done',logs:logs.join('\n')},'*');\n<\/script>`;
+        function onMsg(ev){ if(ev.data && ev.data.type==='done'){ window.removeEventListener('message', onMsg); resolve(ev.data.logs); } }
+        window.addEventListener('message', onMsg);
+      });
+    }
+
+    // ----- Python runner -----
+    async function runPy(code){
+      const py = await ensurePyodide();
+      let stdout=''; let stderr='';
+      py.setStdout({write:s=>stdout+=s});
+      py.setStderr({write:s=>stderr+=s});
+      try{
+        await py.runPythonAsync(code);
+        return stdout + (stderr? ('\n[stderr]\n'+stderr):'');
+      }catch(e){
+        return (stdout? stdout+'\n':'') + 'Error: ' + (e.message||e.toString());
+      }
+    }
+
+    // ----- Server (extensible) -----
+    async function runOnServer(code, language){
+      // TODO: plug your remote compiler here (Judge0/Piston/self-hosted API)
+      // Return a string with combined stdout/stderr
+      throw new Error('No server compiler configured. Open Settings section for guidance.');
+    }
+
+    // ----- Orchestrate Run -----
+    async function run(){
+      clearIO();
+      const lang = langEl.value;
+      const code = codeEl.value;
+      if(!code.trim()){ toast('Write some code first'); return; }
+      status('Running...');
+      let result='';
+      try{
+        if(lang==='javascript'){ result = await runJS(code); }
+        else if(lang==='python'){ result = await runPy(code); }
+        else { result = await runOnServer(code, lang); }
+        append(outEl, result||'');
+        status('Done ✓', true);
+      }catch(e){ append(logEl, (e && e.message) ? e.message : String(e)); status('Failed', false); }
+    }
+
+    // ----- Examples -----
+    const EXAMPLES={
+      'js-hello': {lang:'javascript', code:`console.log('Hello from JavaScript!');`},
+      'js-sum': {lang:'javascript', code:`// Sum 1..N\nconst n = 100;\nlet s=0;\nfor(let i=1;i<=n;i++) s+=i;\nconsole.log('Sum:', s);`},
+      'py-hello': {lang:'python', code:`print('Hello from Python via Pyodide!')`},
+      'py-fibo': {lang:'python', code:`# Fibonacci\ndef fib(n):\n  a,b=0,1\n  out=[]\n  for _ in range(n):\n    out.append(a)\n    a,b=b,a+b\n  return out\nprint(fib(10))`},
+    };
+
+    document.querySelectorAll('[data-eg]').forEach(btn=>{
+      btn.addEventListener('click',()=>{
+        const eg = EXAMPLES[btn.getAttribute('data-eg')];
+        if(!eg) return; langEl.value = eg.lang; codeEl.value = eg.code; toast('Example loaded');
+      });
+    });
+
+    // Buttons
+    $('#run').addEventListener('click', run);
+    $('#save').addEventListener('click', saveSnippet);
+    $('#load').addEventListener('click', loadSnippet);
+    $('#clear').addEventListener('click', ()=>{ codeEl.value=''; clearIO(); });
+
+    // Defaults
+    const saved = JSON.parse(localStorage.getItem('mobile-runner')||'null');
+    if(saved){ langEl.value = saved.lang; codeEl.value = saved.code; }
+    else{ langEl.value='javascript'; codeEl.value = `// Try JavaScript or switch to Python from the dropdown.\nconsole.log('Device info:', navigator.userAgent);`; }
+  </script></body>
+</html>
